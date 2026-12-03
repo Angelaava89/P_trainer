@@ -663,6 +663,7 @@ def planes_usuario(request):
 @authentication_classes([TokenAuthentication])
 @permission_classes([SoloProfesor])
 def ejercicios(request):
+    """Lista y crea ejercicios en la colección compartida con el panel Admin."""
     db = get_db()
     coleccion = db.ejercicios
 
@@ -671,15 +672,32 @@ def ejercicios(request):
         return Response(lista, status=status.HTTP_200_OK)
 
     nombre = str(request.data.get('nombreEjercicio') or request.data.get('nombre') or '').strip()
+    grupo = str(request.data.get('grupo') or '').strip()
     equipo = str(request.data.get('equipo') or '').strip()
+    descripcion = str(request.data.get('descripcion') or '').strip()
     video = str(request.data.get('video') or request.data.get('videoTutorial') or '').strip()
     if not nombre or not equipo:
         return Response({'mensaje': 'Completa el nombre y el equipo del ejercicio.'}, status=status.HTTP_400_BAD_REQUEST)
 
+    id_recibido = str(request.data.get('idEjercicio') or '').strip()
+    existente = coleccion.find_one({'idEjercicio': id_recibido}) if id_recibido else None
+    if existente is None and id_recibido:
+        try:
+            existente = coleccion.find_one({'_id': ObjectId(id_recibido)})
+        except (InvalidId, TypeError):
+            existente = None
+    if existente is not None:
+        return Response(
+            {'mensaje': 'El ejercicio ya estaba guardado.', 'ejercicio': ejercicio_a_api(existente)},
+            status=status.HTTP_200_OK,
+        )
+
     documento = {
-        'idEjercicio': str(ObjectId()),
+        'idEjercicio': id_recibido or str(ObjectId()),
         'nombre': nombre,
+        'grupo': grupo,
         'equipo': equipo,
+        'descripcion': descripcion,
         'videoTutorial': video,
     }
     resultado = coleccion.insert_one(documento)
@@ -687,6 +705,56 @@ def ejercicios(request):
     return Response(
         {'mensaje': 'Ejercicio creado correctamente.', 'ejercicio': ejercicio_a_api(guardado)},
         status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['PATCH', 'DELETE'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([SoloProfesor])
+def ejercicio_detalle(request, ejercicio_id):
+    """Edita o elimina un ejercicio global sin afectar las copias ya guardadas en rutinas."""
+    coleccion = get_db().ejercicios
+    identificador = str(ejercicio_id or '').strip()
+    actual = coleccion.find_one({'idEjercicio': identificador})
+    if actual is None:
+        try:
+            actual = coleccion.find_one({'_id': ObjectId(identificador)})
+        except (InvalidId, TypeError):
+            actual = None
+    if actual is None:
+        return Response({'mensaje': 'No se encontró el ejercicio.'}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.method == 'DELETE':
+        coleccion.delete_one({'_id': actual['_id']})
+        return Response({'mensaje': 'Ejercicio eliminado del catálogo global.'}, status=status.HTTP_200_OK)
+
+    mapa_campos = {
+        'nombreEjercicio': 'nombre',
+        'nombre': 'nombre',
+        'grupo': 'grupo',
+        'equipo': 'equipo',
+        'descripcion': 'descripcion',
+        'video': 'videoTutorial',
+        'videoTutorial': 'videoTutorial',
+    }
+    cambios = {}
+    for campo_api, campo_mongo in mapa_campos.items():
+        if campo_api in request.data:
+            cambios[campo_mongo] = str(request.data.get(campo_api) or '').strip()
+
+    if not cambios:
+        return Response({'mensaje': 'Envía al menos un campo para actualizar.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    nombre_final = cambios.get('nombre', actual.get('nombre', ''))
+    equipo_final = cambios.get('equipo', actual.get('equipo', ''))
+    if not nombre_final or not equipo_final:
+        return Response({'mensaje': 'El nombre y el equipamiento son obligatorios.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    coleccion.update_one({'_id': actual['_id']}, {'$set': cambios})
+    actualizado = coleccion.find_one({'_id': actual['_id']})
+    return Response(
+        {'mensaje': 'Ejercicio actualizado correctamente.', 'ejercicio': ejercicio_a_api(actualizado)},
+        status=status.HTTP_200_OK,
     )
 
 #CREAR/ASIGNAR RUTINA A ALUMNO -- solo por profesor

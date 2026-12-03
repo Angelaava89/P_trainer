@@ -26,6 +26,7 @@ urlpatterns = [
     path("metricas/alumno/<str:alumno_id>/",views.ver_metricas_alumno,name="metricas_alumno"),
     # EJERCICIOS
     path('ejercicios/', views.ejercicios, name='ejercicios'),
+    path('ejercicios/<str:ejercicio_id>/', views.ejercicio_detalle, name='ejercicio_detalle'),
     # RUTINAS
     path('asignar-rutina/', views.asignar_rutina, name='asignar_rutina'),
     path('rutinas-asignadas/<str:alumno_id>/',views.rutinas_asignadas,name='rutinas_asignadas'),

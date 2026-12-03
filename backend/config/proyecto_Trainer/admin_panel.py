@@ -668,11 +668,13 @@ def ejercicios_admin(request):
     if not nombre or not equipo:
         return Response({"error": "Completa el nombre y el equipo del ejercicio."}, status=status.HTTP_400_BAD_REQUEST)
 
-    # La colección existente identifica ejercicios con idEjercicio; se crea esa clave junto con sus campos actuales.
+    # El catálogo Admin y la biblioteca del entrenador comparten esta colección de ejercicios.
     documento = {
         "idEjercicio": str(ObjectId()),
         "nombre": nombre,
+        "grupo": str(request.data.get("grupo") or "").strip(),
         "equipo": equipo,
+        "descripcion": str(request.data.get("descripcion") or "").strip(),
         "videoTutorial": video,
     }
     resultado = coleccion.insert_one(documento)

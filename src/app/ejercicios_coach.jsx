@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
+import { api } from '../api/client';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -18,13 +19,25 @@ import VideoEjercicio from '../components/VideoEjercicio';
 import { colors } from '../constants/theme';
 import FondoThomas from '../components/FondoThomas';
 import '../global.css';
-import { CLAVE_EJERCICIOS, EJERCICIOS_INICIALES, actualizarBibliotecaReal } from '../lib/rutinas';
+import { CLAVE_EJERCICIOS, migrarEjerciciosLocalesAMongo } from '../lib/rutinas';
 import { guardarVideoLocal, obtenerUriVideoLocal, seleccionarVideo, } from '../lib/videosLocales';
 
 
+function ejercicioDesdeApi(ejercicio, videoLocal = null) {
+  return {
+    id: String(ejercicio.id || ejercicio.idEjercicio || ''),
+    nombre: ejercicio.nombreEjercicio || ejercicio.nombre || '',
+    grupo: ejercicio.grupo || '',
+    equipo: ejercicio.equipo || 'Sin equipamiento',
+    descripcion: ejercicio.descripcion || '',
+    videoTutorial: ejercicio.video || ejercicio.videoTutorial || '',
+    videoLocal,
+    soloLocal: false,
+  };
+}
 export default function EjerciciosCoach() {
   const router = useRouter();
-  const [ejercicios, setEjercicios] = useState(EJERCICIOS_INICIALES);
+  const [ejercicios, setEjercicios] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [busqueda, setBusqueda] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
@@ -42,19 +55,34 @@ export default function EjerciciosCoach() {
   const [guardando, setGuardando] = useState(false);
   const [videoAbierto, setVideoAbierto] = useState(null);
 
-  // La biblioteca usa AsyncStorage mientras el backend todavía no ofrece gestión de ejercicios.
+  // Mongo es la fuente compartida; el almacenamiento local conserva ejercicios antiguos y videos del dispositivo.
   useEffect(() => {
     let activo = true;
     const cargar = async () => {
+      let locales = [];
       try {
-        // Cambia los ejercicios de ejemplo por los reales del Split App principiante (una sola vez).
-        await actualizarBibliotecaReal();
         const guardados = await AsyncStorage.getItem(CLAVE_EJERCICIOS);
+        const parseados = guardados ? JSON.parse(guardados) : [];
+        locales = Array.isArray(parseados) ? parseados : [];
+      } catch {
+        locales = [];
+      }
+
+      try {
+        const respuesta = await api('/ejercicios/');
+        const globales = Array.isArray(respuesta) ? respuesta : respuesta?.ejercicios || [];
+        const { ejerciciosMongo, localesPendientes } = await migrarEjerciciosLocalesAMongo(locales, globales);
+        const cachePorId = new Map(locales.map((item) => [String(item.id || item.idEjercicio), item]));
+        const sincronizados = ejerciciosMongo
+          .map((item) => ejercicioDesdeApi(item, cachePorId.get(String(item.id || item.idEjercicio))?.videoLocal || null))
+          .filter((item) => item.id);
+        const soloLocales = localesPendientes.map((item) => ({ ...item, soloLocal: true }));
+        const lista = [...sincronizados, ...soloLocales];
         if (!activo) return;
-        const lista = guardados ? JSON.parse(guardados) : EJERCICIOS_INICIALES;
-        setEjercicios(Array.isArray(lista) ? lista : EJERCICIOS_INICIALES);
-      } catch (error) {
-        if (activo) setEjercicios(EJERCICIOS_INICIALES);
+        setEjercicios(lista);
+        AsyncStorage.setItem(CLAVE_EJERCICIOS, JSON.stringify(lista)).catch(() => {});
+      } catch {
+        if (activo) setEjercicios(locales.map((item) => ({ ...item, soloLocal: true })));
       } finally {
         if (activo) setCargando(false);
       }
@@ -68,20 +96,19 @@ export default function EjerciciosCoach() {
     if (!cargando) AsyncStorage.setItem(CLAVE_EJERCICIOS, JSON.stringify(ejercicios)).catch(() => {});
   }, [ejercicios, cargando]); */}
 
-  const eliminarEjercicio = async (id) => {
+  const eliminarEjercicio = async (ejercicio) => {
     try {
-      const lista = ejercicios.filter((item) => item.id !== id);
-
-      await AsyncStorage.setItem(
-        CLAVE_EJERCICIOS,
-        JSON.stringify(lista)
-      );
-
+      if (!ejercicio.soloLocal) {
+        await api('/ejercicios/' + encodeURIComponent(ejercicio.id) + '/', { method: 'DELETE' });
+      }
+      const lista = ejercicios.filter((item) => item.id !== ejercicio.id);
+      await AsyncStorage.setItem(CLAVE_EJERCICIOS, JSON.stringify(lista));
       setEjercicios(lista);
-    } catch {
-      Alert.alert('Error', 'No se pudo eliminar el ejercicio.');
+    } catch (error) {
+      Alert.alert('Error', error.message || 'No se pudo eliminar el ejercicio global.');
     }
   };
+
 
   const ejerciciosVisibles = useMemo(() => {
     const consulta = normalizar(busqueda);
@@ -107,7 +134,7 @@ export default function EjerciciosCoach() {
   };
 
   const guardarEjercicio = async () => {
-    if (guardando || procesandoVideo) return; // nuevo
+    if (guardando || procesandoVideo) return;
 
     const nombre = formulario.nombre.trim();
     const grupo = formulario.grupo.trim();
@@ -115,54 +142,58 @@ export default function EjerciciosCoach() {
       Alert.alert('Completa los datos', 'Ingresa el nombre del ejercicio y el grupo muscular.');
       return;
     }
-    setGuardando(true); //nuevo
-  
-  {/*nuevo*/}  
-  try {
-    let videoLocal = formulario.videoLocal || null;
+    setGuardando(true);
 
-    if (videoPendiente) {
-      videoLocal = await guardarVideoLocal(videoPendiente);
-    }
+    try {
+      let videoLocal = formulario.videoLocal || null;
+      if (videoPendiente) videoLocal = await guardarVideoLocal(videoPendiente);
 
-    const datos = {
-      ...formulario,
-      nombre,
-      grupo,
-      equipo: formulario.equipo.trim() || 'Sin equipamiento',
-      descripcion: (formulario.descripcion || '').trim(),
-      videoLocal,
-    };
-    {/*hasta aqui*/}
+      const existente = ejercicios.find((item) => item.id === idEditando);
+      const datos = {
+        nombre,
+        grupo,
+        equipo: formulario.equipo.trim() || 'Sin equipamiento',
+        descripcion: (formulario.descripcion || '').trim(),
+        videoLocal,
+      };
 
-    const lista = idEditando
-      ? ejercicios.map((ejercicio) =>
-          ejercicio.id === idEditando
-            ? { ...ejercicio, ...datos }
-            : ejercicio
-        )
-      : [
-          {
-            ...datos,
-            id: `EJ-${Date.now()}`,
+      let lista;
+      if (idEditando && existente?.soloLocal) {
+        const actualizado = { ...existente, ...datos, soloLocal: true };
+        lista = ejercicios.map((item) => item.id === idEditando ? actualizado : item);
+      } else if (idEditando) {
+        const respuesta = await api('/ejercicios/' + encodeURIComponent(idEditando) + '/', {
+          method: 'PATCH',
+          body: {
+            nombreEjercicio: datos.nombre,
+            grupo: datos.grupo,
+            equipo: datos.equipo,
+            descripcion: datos.descripcion,
           },
-          ...ejercicios,
-        ];
+        });
+        if (!respuesta?.ejercicio) throw new Error('El servidor no devolvió el ejercicio actualizado.');
+        const actualizado = ejercicioDesdeApi(respuesta.ejercicio, videoLocal);
+        lista = ejercicios.map((item) => item.id === idEditando ? actualizado : item);
+      } else {
+        const respuesta = await api('/ejercicios/', {
+          method: 'POST',
+          body: {
+            nombreEjercicio: datos.nombre,
+            grupo: datos.grupo,
+            equipo: datos.equipo,
+            descripcion: datos.descripcion,
+          },
+        });
+        if (!respuesta?.ejercicio) throw new Error('El servidor no devolvió el ejercicio creado.');
+        lista = [ejercicioDesdeApi(respuesta.ejercicio, videoLocal), ...ejercicios];
+      }
 
-    // Primero confirmamos que el ejercicio quedó guardado.
-      await AsyncStorage.setItem(
-        CLAVE_EJERCICIOS,
-        JSON.stringify(lista)
-      );
-
+      await AsyncStorage.setItem(CLAVE_EJERCICIOS, JSON.stringify(lista));
       setEjercicios(lista);
       setVideoPendiente(null);
       setModalVisible(false);
     } catch (error) {
-      Alert.alert(
-        'No se pudo guardar',
-        error.message || 'Intenta nuevamente.'
-      );
+      Alert.alert('No se pudo guardar', error.message || 'Revisa la conexión e inténtalo nuevamente.');
     } finally {
       setGuardando(false);
     }
@@ -177,7 +208,7 @@ export default function EjerciciosCoach() {
         {
           text: 'Eliminar',
           style: 'destructive',
-          onPress: () => setEjercicios((actuales) => actuales.filter((item) => item.id !== ejercicio.id)),
+          onPress: () => eliminarEjercicio(ejercicio),
         },
       ]
     );
@@ -257,13 +288,13 @@ export default function EjerciciosCoach() {
                   </Text>
                 )}
                 {!!ejercicio.descripcion && <Text style={styles.exerciseDescription}>{ejercicio.descripcion}</Text>}
-                <Text style={styles.exerciseId}>ID {ejercicio.id}</Text>
+                <Text style={styles.exerciseId}>ID {ejercicio.id}</Text>{ejercicio.soloLocal && <Text style={styles.exerciseDescription}>Solo en este dispositivo · sin sincronizar con Mongo</Text>}
               </View>
               <View style={styles.cardActions}>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Editar ${ejercicio.nombre}`} onPress={() => abrirFormulario(ejercicio)} style={styles.iconButton}>
                   <Ionicons name="create-outline" size={18} color={colors.azulClaro} />
                 </TouchableOpacity>
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Eliminar ${ejercicio.nombre}`} onPress={() => eliminarEjercicio(ejercicio.id)} style={styles.iconButton}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Eliminar ${ejercicio.nombre}`} onPress={() => confirmarEliminar(ejercicio)} style={styles.iconButton}>
                   <Ionicons name="trash-outline" size={18} color={colors.rojo} />
                 </TouchableOpacity>
               </View>

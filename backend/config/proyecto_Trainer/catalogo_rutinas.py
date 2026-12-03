@@ -347,16 +347,17 @@ def rutina_desde_api(payload, db):
     }
 
 def ejercicio_a_api(ejercicio):
-    """Entrega los nombres de API que ya consume la app usando los campos guardados."""
+    """Entrega los campos del ejercicio global con los nombres que consume la app."""
     if not ejercicio:
         return None
     return {
         "id": _texto(ejercicio.get("idEjercicio")) or str(ejercicio.get("_id", "")),
         "nombreEjercicio": _texto(ejercicio.get("nombre")),
+        "grupo": _texto(ejercicio.get("grupo")),
         "equipo": _texto(ejercicio.get("equipo")),
+        "descripcion": _texto(ejercicio.get("descripcion")),
         "video": _texto(ejercicio.get("videoTutorial")),
     }
-
 def buscar_ejercicio_global(db, identificador):
     """Busca el ejercicio global por el ID público existente o por su _id de Mongo."""
     identificador = _texto(identificador)

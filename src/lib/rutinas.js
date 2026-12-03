@@ -14,6 +14,62 @@ export const CLAVE_RUTINAS_POR_CLIENTE = 'ptrainer_rutinas_por_cliente';
 // Último plan de nutrición que el coach le asignó a cada cliente, para poder editarlo después.
 export const CLAVE_NUTRICION_POR_CLIENTE = 'ptrainer_nutricion_por_cliente';
 
+// Publica en Mongo los ejercicios heredados del dispositivo y conserva localmente los que no pudieron sincronizarse.
+export async function migrarEjerciciosLocalesAMongo(ejerciciosLocales = [], ejerciciosMongo = []) {
+  const idsMongo = new Set(ejerciciosMongo.map((item) => String(item.id || item.idEjercicio || '')).filter(Boolean));
+  const idsVistos = new Set();
+  const candidatos = [];
+  const pendientesSinId = [];
+
+  for (const local of Array.isArray(ejerciciosLocales) ? ejerciciosLocales : []) {
+    const id = String(local?.id || local?.idEjercicio || '').trim();
+    // Un registro marcado como global ya estuvo en Mongo; no se resucita si alguien lo borró allí.
+    if (!local || local.soloLocal === false || (id && idsMongo.has(id))) continue;
+    if (!id || idsVistos.has(id)) {
+      if (!id) pendientesSinId.push({ ...local, soloLocal: true });
+      continue;
+    }
+    idsVistos.add(id);
+    candidatos.push({ local, id });
+  }
+
+  const resultados = await Promise.all(candidatos.map(async ({ local, id }) => {
+    try {
+      const respuesta = await api('/ejercicios/', {
+        method: 'POST',
+        body: {
+          idEjercicio: id,
+          nombreEjercicio: local.nombre || local.nombreEjercicio || '',
+          grupo: local.grupo || '',
+          equipo: local.equipo || 'Sin equipamiento',
+          descripcion: local.descripcion || '',
+          videoTutorial: local.videoTutorial || local.video || '',
+        },
+      });
+      return respuesta?.ejercicio ? { ejercicio: respuesta.ejercicio } : { local };
+    } catch {
+      return { local };
+    }
+  }));
+
+  const globalesActualizados = [...ejerciciosMongo];
+  const idsActualizados = new Set(idsMongo);
+  const localesPendientes = [...pendientesSinId];
+  for (const resultado of resultados) {
+    if (resultado.ejercicio) {
+      const id = String(resultado.ejercicio.id || resultado.ejercicio.idEjercicio || '');
+      if (id && !idsActualizados.has(id)) {
+        globalesActualizados.push(resultado.ejercicio);
+        idsActualizados.add(id);
+      }
+    } else if (resultado.local) {
+      localesPendientes.push({ ...resultado.local, soloLocal: true });
+    }
+  }
+
+  return { ejerciciosMongo: globalesActualizados, localesPendientes };
+}
+
 // Normaliza el correo para que cada cuenta tenga su propia lista de rutinas compradas.
 function normalizarCorreoCompras(correo) {
   return String(correo || '').trim().toLowerCase();
@@ -200,58 +256,9 @@ export async function actualizarBibliotecaReal() {
   }
 }
 
-// Arma el catálogo de compra con las seis rutinas predeterminadas de la biblioteca del entrenador.
+// El catálogo de compra se alimenta solo de las rutinas predeterminadas que Admin guarda en Mongo.
 export async function leerCatalogoRutinas() {
-  await actualizarBibliotecaReal();
-
-  let rutinasGuardadas = [];
-  try {
-    const guardadas = await AsyncStorage.getItem(CLAVE_RUTINAS);
-    const lista = guardadas ? JSON.parse(guardadas) : [];
-    if (Array.isArray(lista)) rutinasGuardadas = lista;
-  } catch (error) {
-    rutinasGuardadas = [];
-  }
-
-  let catalogoServidor = [];
-  // Administración publica el catálogo en Mongo para que todos los clientes vean las mismas rutinas.
-  try {
-    const respuesta = await api('/rutinas-predeterminadas/');
-    const listaServidor = Array.isArray(respuesta) ? respuesta : respuesta?.rutinas;
-    if (Array.isArray(listaServidor) && listaServidor.length) {
-      // El servidor entrega split/cardio como objetos y los ejercicios agrupados por día.
-      catalogoServidor = listaServidor.map(rutinaCatalogoParaCliente);
-    }
-  } catch (error) {
-    // Si el servidor no publica todavía el catálogo, la app conserva las rutinas integradas de respaldo.
-  }
-
-  // El catálogo local funciona como respaldo durante la configuración inicial del servidor.
-  const catalogoLocal = RUTINAS_INICIALES.map((rutinaBase, indice) => {
-    const guardada = rutinasGuardadas.find((rutina) => String(rutina.id) === String(rutinaBase.id));
-    const rutina = guardada ? { ...rutinaBase, ...guardada } : rutinaBase;
-    const nombreOriginal = rutina.titulo || rutinaBase.titulo;
-    const enfoque = nombreOriginal.replace(/^Día\s*\d+\s*[·.-]\s*/i, '');
-    const ejercicios = Array.isArray(rutina.ejercicios) ? rutina.ejercicios : rutinaBase.ejercicios;
-
-    return {
-      id: String(rutinaBase.id),
-      titulo: `Rutina ${indice + 1}`,
-      nombre: nombreOriginal,
-      enfoqueRutina: enfoque,
-      nivel: rutina.nivel || rutinaBase.nivel,
-      frecuencia: rutina.frecuencia || rutinaBase.frecuencia,
-      descripcion: rutina.descripcion || 'Rutina predeterminada de entrenamiento.',
-      variables: [],
-      dias: [{ nombre: nombreOriginal, ejercicios }],
-    };
-  });
-
-  if (!catalogoServidor.length) return catalogoLocal;
-  const nombresServidor = new Set(catalogoServidor.flatMap((rutina) => [rutina.nombre, rutina.enfoqueRutina].map((texto) => String(texto || '').toLowerCase().trim())));
-  const idsServidor = new Set(catalogoServidor.map((rutina) => String(rutina.id)));
-  const rutinasLocalesSinDuplicar = catalogoLocal.filter((rutina) => (
-    !idsServidor.has(String(rutina.id)) && !nombresServidor.has(String(rutina.nombre || '').toLowerCase().trim())
-  ));
-  return [...catalogoServidor, ...rutinasLocalesSinDuplicar];
+  const respuesta = await api('/rutinas-predeterminadas/');
+  const lista = Array.isArray(respuesta) ? respuesta : respuesta?.rutinas;
+  return Array.isArray(lista) ? lista.map(rutinaCatalogoParaCliente) : [];
 }
