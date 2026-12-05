@@ -4,6 +4,7 @@ import hashlib
 import logging
 import math
 import re
+import unicodedata
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -481,21 +482,61 @@ def ver_metricas_alumno(request, alumno_id=None):
         status=status.HTTP_200_OK
     )
 
-# Datos que corresponden a los planes ofrecidos por la aplicación cuando la colección de catálogo no está cargada.
-PLANES_DE_COMPRA = {
-    "inicial": {
-        "nombre_catalogo": "Plan Principiante",
-        "nombre": "PLAN BÁSICO",
-        "precio": Decimal("19990.00"),
-        "detalle": "Creación de rutina personalizada, gráfico de medidas y métricas, perfil personalizado",
-    },
-    "avanzado": {
-        "nombre_catalogo": "Plan Avanzado",
-        "nombre": "PLAN AVANZADO",
-        "precio": Decimal("39990.00"),
-        "detalle": "Nutrición de élite, programa personalizado, biofeedback y analítica, asesorías personalizadas",
-    },
+# Los planes viven SOLO en la colección "planes" de la base de datos.
+# El nivel que envía la app ("inicial" o "avanzado") se traduce a palabras clave
+# que se buscan dentro del nombre del plan, sin importar mayúsculas ni tildes.
+# Así "PLAN BÁSICO", "Plan Basico" o "Plan Principiante" sirven para el nivel inicial.
+PALABRAS_POR_NIVEL = {
+    "inicial": ("basico", "principiante", "inicial"),
+    "avanzado": ("avanzado",),
 }
+
+
+def _normalizar_nombre_plan(texto):
+    texto = unicodedata.normalize("NFD", str(texto or "").lower())
+    return "".join(letra for letra in texto if unicodedata.category(letra) != "Mn")
+
+
+def _precio_a_decimal(valor):
+    """Acepta el precio como texto ("19990"), número o Decimal128 de Mongo."""
+    if hasattr(valor, "to_decimal"):
+        return valor.to_decimal()
+    try:
+        return Decimal(str(valor).strip())
+    except Exception:
+        return Decimal("0")
+
+
+def buscar_plan_por_nivel(nivel):
+    """Busca el plan del nivel en la colección "planes" y lo devuelve como dict.
+
+    Se lee con pymongo (no con PlanesModel) porque los documentos guardan el precio
+    como texto y el detalle en el campo "detalles"; el ORM espera Decimal y "detalle".
+    Primero busca por el campo idPlan ("inicial"/"avanzado") y, si no está, por el nombre.
+    """
+    nivel = str(nivel or "").strip().lower()
+    palabras = PALABRAS_POR_NIVEL.get(nivel)
+    if not palabras:
+        return None
+
+    coleccion = get_db()["planes"]
+    documento = coleccion.find_one({"idPlan": nivel})
+    if documento is None:
+        for candidato in coleccion.find():
+            nombre = _normalizar_nombre_plan(candidato.get("nombre"))
+            if any(palabra in nombre for palabra in palabras):
+                documento = candidato
+                break
+    if documento is None:
+        return None
+
+    return {
+        "id": str(documento["_id"]),
+        "nombre": documento.get("nombre") or "",
+        "precio": _precio_a_decimal(documento.get("precio")),
+        "detalle": documento.get("detalle") or documento.get("detalles") or "",
+    }
+
 
 def bloquear_si_no_hay_pagos():
     """Las compras (planes y rutinas) todavía son simuladas: no hay pasarela de pago.
@@ -546,29 +587,24 @@ def planes_usuario(request):
         return respuesta_bloqueo
 
     plan_id = str(request.data.get("planId", "")).strip().lower()
-    datos_plan = PLANES_DE_COMPRA.get(plan_id)
-    if datos_plan is None:
+    if plan_id not in PALABRAS_POR_NIVEL:
         return Response(
             {"mensaje": "El plan seleccionado no es válido."},
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # El catálogo es opcional: si no está disponible, el plan de compra conserva
-    # los datos oficiales definidos por la aplicación.
-    try:
-        catalogo = PlanesModel.objects.filter(nombre=datos_plan["nombre_catalogo"]).first()
-    except Exception:
-        logger.exception("No se pudo consultar el catálogo de planes; se usarán los datos predeterminados.")
-        catalogo = None
-    id_plan_guardado = plan_id
-    nombre_plan = datos_plan["nombre"]
-    precio_plan = datos_plan["precio"]
-    detalle_plan = datos_plan["detalle"]
-    if catalogo is not None:
-        id_plan_guardado = str(catalogo.pk)
-        nombre_plan = catalogo.nombre
-        precio_plan = catalogo.precio
-        detalle_plan = catalogo.detalle
+    catalogo = buscar_plan_por_nivel(plan_id)
+    if catalogo is None:
+        logger.error("No hay un plan para el nivel '%s' en la colección planes.", plan_id)
+        return Response(
+            {"mensaje": "El plan no está disponible en este momento."},
+            status=status.HTTP_404_NOT_FOUND
+        )
+
+    id_plan_guardado = catalogo["id"]
+    nombre_plan = catalogo["nombre"]
+    precio_plan = catalogo["precio"]
+    detalle_plan = catalogo["detalle"]
 
     # Si la app reintenta una solicitud que ya se guardó, se devuelve ese contrato
     # activo para evitar agregarlo dos veces al historial del usuario.
@@ -643,7 +679,7 @@ def planes_usuario(request):
             "Clientes",
             "plan_contratado",
             "Nuevo plan contratado",
-            f"{usuario.nombre} contrató el {datos_plan['nombre'].title()}.",
+            f"{usuario.nombre} contrató el {nombre_plan.title()}.",
             alumno_id=usuario.pk,
         )
     except Exception:
@@ -2257,12 +2293,7 @@ def asignar_plan(request):
     alumno_id = request.data.get("alumno_id")
     nivel = str(request.data.get("nivel") or "").strip().lower()
 
-    niveles_validos = {
-        "inicial": "Plan Principiante",
-        "avanzado": "Plan Avanzado"
-    }
-
-    if nivel not in niveles_validos:
+    if nivel not in PALABRAS_POR_NIVEL:
         return Response(
             {"mensaje": "Nivel de plan inválido."},
             status=status.HTTP_400_BAD_REQUEST
@@ -2277,27 +2308,25 @@ def asignar_plan(request):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    # Buscar plan en la colección planes
-    plan = PlanesModel.objects.filter(
-        nombre=niveles_validos[nivel]
-    ).first()
+    # Buscar plan en la colección planes (por nivel, no por nombre exacto)
+    plan = buscar_plan_por_nivel(nivel)
 
     if plan is None:
         return Response(
-            {"mensaje": "No se encontró el plan solicitado."},
+            {"mensaje": "No se encontró el plan solicitado en la colección planes."},
             status=status.HTTP_404_NOT_FOUND
         )
 
     # Convertir precio a Decimal
-    precio = Decimal(str(plan.precio))
+    precio = plan["precio"]
 
     alumno.plan = agregar_plan_al_historial(
         alumno.plan,
         PlanModel(
-            idPlan=str(plan.pk),
-            nombre=plan.nombre,
+            idPlan=plan["id"],
+            nombre=plan["nombre"],
             precio=precio,
-            detalle=plan.detalle,
+            detalle=plan["detalle"],
             fechaContratacion=dj_timezone.localdate(),
             vigencia="Activo"
         ),
@@ -2309,10 +2338,10 @@ def asignar_plan(request):
             "mensaje": "Plan asignado correctamente.",
             "alumno_id": str(alumno.pk),
             "plan": {
-                "idPlan": str(plan.pk),
-                "nombre": plan.nombre,
+                "idPlan": plan["id"],
+                "nombre": plan["nombre"],
                 "precio": precio,
-                "detalle": plan.detalle,
+                "detalle": plan["detalle"],
                 "vigencia": "Activo"
             }
         },

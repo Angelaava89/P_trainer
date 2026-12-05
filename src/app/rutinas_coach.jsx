@@ -28,8 +28,6 @@ import {
   CLAVE_RUTINAS,
   CLAVE_RUTINAS_POR_CLIENTE,
   migrarEjerciciosLocalesAMongo,
-
-  RUTINAS_INICIALES,
 } from '../lib/rutinas';
 import { obtenerUriVideoLocal } from '../lib/videosLocales';
 
@@ -37,8 +35,9 @@ import { obtenerUriVideoLocal } from '../lib/videosLocales';
 const NIVELES = ['Inicial', 'Intermedio', 'Avanzado'];
 const TODOS = 'Todos';
 const FILTROS_PLAN_CLIENTE = [TODOS, 'Básico', 'Avanzado'];
-// Evita que las rutinas predeterminadas de ejemplo, incluidas las versiones antiguas, aparezcan en la biblioteca personalizada.
-const IDS_RUTINAS_PREDETERMINADAS = new Set([...RUTINAS_INICIALES.map((rutina) => String(rutina.id)), 'RUT-001', 'RUT-002', 'RUT-003']);
+// Evita que las rutinas de ejemplo que antes venían en el código (y que pueden seguir guardadas en el teléfono)
+// aparezcan en la biblioteca personalizada. Ahora las rutinas predeterminadas viven solo en Mongo.
+const IDS_RUTINAS_PREDETERMINADAS = new Set(['RUT-001', 'RUT-002', 'RUT-003', 'RUT-101', 'RUT-102', 'RUT-103', 'RUT-104', 'RUT-105', 'RUT-106']);
 
 const ejercicioDesdeApi = (ejercicio, videoLocal = null) => ({
   id: String(ejercicio.id || ejercicio.idEjercicio || ''),
