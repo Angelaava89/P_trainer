@@ -538,6 +538,40 @@ def buscar_plan_por_nivel(nivel):
     }
 
 
+def _nivel_de_plan(documento):
+    """Devuelve "inicial", "avanzado" o "" según el idPlan o, si falta, según el nombre."""
+    nivel = str(documento.get("idPlan") or "").strip().lower()
+    if nivel in PALABRAS_POR_NIVEL:
+        return nivel
+    nombre = _normalizar_nombre_plan(documento.get("nombre"))
+    for clave, palabras in PALABRAS_POR_NIVEL.items():
+        if any(palabra in nombre for palabra in palabras):
+            return clave
+    return ""
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def catalogo_planes(request):
+    """Catálogo de planes para la app del alumno, leído de la colección "planes".
+
+    Así el nombre, el precio y los beneficios que edita el admin son los que ve el alumno.
+    "detalles" (o "detalle") es un texto separado por comas y se devuelve como lista.
+    """
+    planes = []
+    for documento in get_db()["planes"].find():
+        texto_detalle = documento.get("detalle") or documento.get("detalles") or ""
+        planes.append({
+            "id": str(documento["_id"]),
+            "nivel": _nivel_de_plan(documento),
+            "nombre": documento.get("nombre") or "",
+            "precio": int(_precio_a_decimal(documento.get("precio"))),
+            "detalles": [parte.strip() for parte in str(texto_detalle).split(",") if parte.strip()],
+        })
+    return Response({"planes": planes}, status=status.HTTP_200_OK)
+
+
 def bloquear_si_no_hay_pagos():
     """Las compras (planes y rutinas) todavía son simuladas: no hay pasarela de pago.
 

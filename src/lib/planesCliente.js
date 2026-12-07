@@ -241,3 +241,52 @@ export function useRutinasCompradas() {
     cargandoRutinas,
   };
 }
+
+// Catálogo de planes que ve el alumno (pantallas Planes y Método de pago).
+// El nombre, el precio y los beneficios salen de la colección "planes" de Mongo
+// (GET /planes/catalogo/), así lo que edita el admin es lo que se muestra.
+// El color y la imagen de cada nivel siguen viniendo de constants/index.js.
+const mayusculaInicial = (texto) => (texto ? texto.charAt(0).toUpperCase() + texto.slice(1) : texto);
+
+export async function leerCatalogoPlanes() {
+  const respuesta = await api('/planes/catalogo/');
+  const delServidor = Array.isArray(respuesta?.planes) ? respuesta.planes : [];
+
+  return plans
+    .map((base) => {
+      const plan = delServidor.find((item) => item.nivel === base.id);
+      if (!plan) return null; // el admin no tiene un plan de este nivel en la base
+      return {
+        ...base,
+        idMongo: plan.id,
+        title: plan.nombre || base.title,
+        precio: Number(plan.precio) || 0,
+        checklist: (plan.detalles || []).map(mayusculaInicial),
+      };
+    })
+    .filter(Boolean);
+}
+
+// Hook para las pantallas: vuelve a leer el catálogo cada vez que la pantalla se abre.
+export function useCatalogoPlanes() {
+  const [planes, setPlanes] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState('');
+
+  const cargar = useCallback(async () => {
+    setCargando(true);
+    setError('');
+    try {
+      setPlanes(await leerCatalogoPlanes());
+    } catch (fallo) {
+      setPlanes([]);
+      setError(fallo?.message || 'No se pudieron cargar los planes.');
+    } finally {
+      setCargando(false);
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => { cargar(); }, [cargar]));
+
+  return { planes, cargando, error, recargar: cargar };
+}

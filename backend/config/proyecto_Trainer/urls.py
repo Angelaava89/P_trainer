@@ -51,6 +51,7 @@ urlpatterns = [
     path('sesiones/alumno/<str:alumno_id>/',views.listar_sesiones_alumno,name='listar_sesiones_alumno'),
     # PLANES DEL ALUMNO
     path('planes/', views.planes_usuario, name='planes_usuario'),
+    path('planes/catalogo/', views.catalogo_planes, name='catalogo_planes'),  # catálogo público que edita el admin
     path('planes/asignar/', views.asignar_plan, name='asignar_plan'),
     # ADMINISTRACIÓN
     path('admin/resumen/',admin_panel.resumen_admin,name='resumen_admin'),
