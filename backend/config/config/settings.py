@@ -27,7 +27,10 @@ load_dotenv(BASE_DIR / '.env')
 
 # SECURITY WARNING: keep the secret key used in production secret!
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get('DJANGO_DEBUG', 'True') == 'True'
+DEBUG = os.environ.get(
+    'DJANGO_DEBUG',
+    'False' if os.environ.get('RENDER') else 'True'
+).strip().lower() in {'true', '1', 'yes'}
 
 # La clave firma los tokens de sesión (proyecto_Trainer/auth.py). En desarrollo
 # se acepta la de ejemplo; fuera de DEBUG es obligatorio definir DJANGO_SECRET_KEY,

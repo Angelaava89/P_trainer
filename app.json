@@ -8,7 +8,8 @@
     "scheme": "ptrainer",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.anonymous.p_trainer"
     },
     "android": {
       "adaptiveIcon": {
