@@ -40,7 +40,10 @@ if not SECRET_KEY:
 
 # En desarrollo el teléfono/emulador llega por la IP del PC (192.168.x.x o 10.0.2.2),
 # así que se acepta cualquier host. En producción se listan en DJANGO_ALLOWED_HOSTS.
-ALLOWED_HOSTS = ['*'] if DEBUG else os.environ.get('DJANGO_ALLOWED_HOSTS', '').split(',')
+ALLOWED_HOSTS = ['*'] if DEBUG else [h.strip() for h in os.environ.get('DJANGO_ALLOWED_HOSTS', '').split(',') if h.strip()]
+# Render define RENDER_EXTERNAL_HOSTNAME (tu-servicio.onrender.com); se agrega solo.
+if not DEBUG and os.environ.get('RENDER_EXTERNAL_HOSTNAME'):
+    ALLOWED_HOSTS.append(os.environ['RENDER_EXTERNAL_HOSTNAME'])
 
 
 # Application definition
@@ -63,6 +66,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
+    # Cambia las páginas de error HTML (incluida la de depuración) por JSON con un mensaje genérico.
+    'proyecto_Trainer.middleware.RespuestasJSONMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',

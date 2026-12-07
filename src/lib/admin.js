@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { API_URL, api, notificarCierreSesion, setToken } from '../api/client';
+import { API_URL, api, errorDeRespuesta, errorSinConexion, notificarCierreSesion, setToken } from '../api/client';
 
 // Claves separadas de la sesión cliente para que el token de administrador no se mezcle con ella.
 export const ADMIN_TOKEN_KEY = 'ptrainer_admin_token';
@@ -81,15 +81,11 @@ export async function subirArchivoAdmin(ruta, campos, archivo) {
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
       body: formulario,
     });
-  } catch {
-    throw new Error(`No se pudo conectar con el servidor (${API_URL}).`);
+  } catch (fallo) {
+    throw errorSinConexion(fallo);
   }
   const datos = await respuesta.json().catch(() => null);
-  if (!respuesta.ok) {
-    const error = new Error(datos?.mensaje || datos?.detail || 'El servidor respondió con un error.');
-    error.status = respuesta.status;
-    throw error;
-  }
+  if (!respuesta.ok) throw errorDeRespuesta(respuesta, datos);
   return datos;
 }
 

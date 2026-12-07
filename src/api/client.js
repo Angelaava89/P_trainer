@@ -41,6 +41,28 @@ export function notificarCierreSesion() {
   if (alCerrarSesion) alCerrarSesion();
 }
 
+// Mensajes que ve el usuario cuando el servidor no está disponible. No incluyen la IP
+// ni la dirección del servidor: eso solo se muestra en la consola mientras se desarrolla.
+export const MENSAJE_SIN_CONEXION = 'Se ha caído el sistema o no hay conexión. Intenta nuevamente más tarde.';
+export const MENSAJE_SISTEMA_CAIDO = 'El sistema no está disponible en este momento (puede estar en mantención). Intenta nuevamente más tarde.';
+
+// Error para cuando fetch ni siquiera llega al servidor (Django apagado, sin internet o 15 s sin respuesta).
+export function errorSinConexion(motivo) {
+  if (__DEV__) console.warn(`No se pudo conectar con ${API_URL}:`, motivo?.message || motivo);
+  const error = new Error(MENSAJE_SIN_CONEXION);
+  error.status = 0;
+  return error;
+}
+
+// Error para una respuesta del servidor que no es 2xx. Si es un 5xx o no viene en JSON
+// (por ejemplo una página HTML de Render o de Django), se muestra el mensaje genérico.
+export function errorDeRespuesta(respuesta, datos) {
+  const caido = respuesta.status >= 500 || !datos;
+  const error = new Error(caido ? MENSAJE_SISTEMA_CAIDO : mensajeDeError(datos));
+  error.status = respuesta.status;
+  return error;
+}
+
 // Django manda { detail: "..." } o { campo: ["..."] } — de ahí sale el texto para mostrar
 function mensajeDeError(datos) {
   if (!datos) return 'El servidor respondió con un error.';
@@ -81,8 +103,8 @@ export async function api(ruta, { method = 'GET', body } = {}) {
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
-  } catch {
-    throw new Error(`No se pudo conectar con el servidor (${API_URL}). Revisa que Django esté corriendo.`);
+  } catch (fallo) {
+    throw errorSinConexion(fallo);
   } finally {
     clearTimeout(temporizador);
   }
@@ -92,9 +114,7 @@ export async function api(ruta, { method = 'GET', body } = {}) {
     // Token vencido o inválido: se cierra la sesión guardada (el login devuelve 401 por
     // contraseña incorrecta, así que ahí no se cierra nada).
     if (respuesta.status === 401 && token && ruta !== '/login/') notificarCierreSesion();
-    const error = new Error(mensajeDeError(datos));
-    error.status = respuesta.status;
-    throw error;
+    throw errorDeRespuesta(respuesta, datos);
   }
   return datos;
 }
