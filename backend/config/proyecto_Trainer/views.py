@@ -267,6 +267,21 @@ def gestionar_datos(request, alumno_id=None):
             status=status.HTTP_400_BAD_REQUEST
         )
 
+    # El alumno ingresa su peso solo en el registro inicial ("Tus métricas").
+    # Después, el peso lo actualiza el entrenador; se acepta reenviar el mismo valor
+    # (Editar perfil manda el peso actual junto con los demás datos).
+    if (
+        request.user.tipo_usuario == "Alumno"
+        and not primera_vez
+        and "pesoActual" in serializer.validated_data
+        and alumno.datos.pesoActual is not None
+        and abs(float(serializer.validated_data["pesoActual"]) - float(alumno.datos.pesoActual)) > 0.001
+    ):
+        return Response(
+            {"error": "Solo el entrenador puede actualizar el peso."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
     # Obtener datos anteriores
     if alumno.datos:
 
@@ -410,7 +425,10 @@ def gestionar_medidas(request):
 
     if serializer.is_valid():
 
-        medidas = MedidasModel(**serializer.validated_data)
+        datos_medida = dict(serializer.validated_data)
+        # El peso de la medición no lo elige el alumno: se usa el peso actual registrado por el entrenador.
+        datos_medida["peso"] = alumno.datos.pesoActual if alumno.datos else None
+        medidas = MedidasModel(**datos_medida)
 
         metricas.medidas.append(medidas)
         alumno.save()

@@ -23,7 +23,7 @@ const fondos = [
   { clave: 'fondo_progreso', nombre: 'Progreso', pantallas: 'Progreso, Rutina detalle, Agenda coach, Rutinas coach', imagen: require('../../assets/images/fondos/fondo_progreso.jpg') },
   { clave: 'fondo_rutina', nombre: 'Rutina', pantallas: 'Rutina, Rutinas coach, Mensajes coach', imagen: require('../../assets/images/fondos/fondo_rutina.jpg') },
   { clave: 'fondo_perfil', nombre: 'Perfil', pantallas: 'Perfil, Nutrición, Asignar nutrición', imagen: require('../../assets/images/fondos/fondo_perfil.jpg') },
-  { clave: 'fondo_clientes', nombre: 'Clientes', pantallas: 'Mis clientes, Perfil del cliente, Registrar peso, Método de pago', imagen: require('../../assets/images/fondos/fondo_clientes.jpg') },
+  { clave: 'fondo_clientes', nombre: 'Clientes', pantallas: 'Mis clientes, Perfil del cliente, Método de pago', imagen: require('../../assets/images/fondos/fondo_clientes.jpg') },
   { clave: 'fondo_panel_profesional', nombre: 'Panel profesional', pantallas: 'Panel profesional, Ejercicios coach', imagen: require('../../assets/images/fondos/fondo_panel_profesional.jpg') },
   { clave: 'fondo_perfil_profesional', nombre: 'Perfil profesional', pantallas: 'Perfil profesional, Pagos y suscripciones (admin)', imagen: require('../../assets/images/fondos/fondo_perfil_profesional.jpg') },
 ];
