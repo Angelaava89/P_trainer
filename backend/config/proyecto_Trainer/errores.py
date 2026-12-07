@@ -3,6 +3,7 @@ import logging
 
 from pymongo.errors import PyMongoError
 from rest_framework import status
+from rest_framework.exceptions import ParseError
 from rest_framework.response import Response
 from rest_framework.views import exception_handler
 
@@ -24,4 +25,16 @@ def manejador_errores(exc, context):
             status=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    return exception_handler(exc, context)
+    if isinstance(exc, ParseError):
+        # JSON mal formado: no se devuelve el detalle técnico del parser
+        return Response({"detail": "La solicitud no es válida."}, status=status.HTTP_400_BAD_REQUEST)
+
+    respuesta = exception_handler(exc, context)
+    if respuesta is None:
+        # Error no controlado dentro de una vista de la API: mensaje genérico, detalle solo en el log
+        logger.exception("Error no controlado en la API")
+        return Response(
+            {"detail": "Se ha caído el sistema, intenta nuevamente más tarde."},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+    return respuesta

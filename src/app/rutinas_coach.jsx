@@ -27,9 +27,7 @@ import {
   CLAVE_EJERCICIOS,
   CLAVE_RUTINAS,
   CLAVE_RUTINAS_POR_CLIENTE,
-  EJERCICIOS_INICIALES,
-  RUTINAS_INICIALES,
-  actualizarBibliotecaReal,
+  migrarEjerciciosLocalesAMongo,
 } from '../lib/rutinas';
 import { obtenerUriVideoLocal } from '../lib/videosLocales';
 
@@ -37,7 +35,23 @@ import { obtenerUriVideoLocal } from '../lib/videosLocales';
 const NIVELES = ['Inicial', 'Intermedio', 'Avanzado'];
 const TODOS = 'Todos';
 const FILTROS_PLAN_CLIENTE = [TODOS, 'Básico', 'Avanzado'];
+// Evita que las rutinas de ejemplo que antes venían en el código (y que pueden seguir guardadas en el teléfono)
+// aparezcan en la biblioteca personalizada. Ahora las rutinas predeterminadas viven solo en Mongo.
+const IDS_RUTINAS_PREDETERMINADAS = new Set(['RUT-001', 'RUT-002', 'RUT-003', 'RUT-101', 'RUT-102', 'RUT-103', 'RUT-104', 'RUT-105', 'RUT-106']);
 
+const ejercicioDesdeApi = (ejercicio, videoLocal = null) => ({
+  id: String(ejercicio.id || ejercicio.idEjercicio || ''),
+  nombre: ejercicio.nombreEjercicio || ejercicio.nombre || '',
+  grupo: ejercicio.grupo || '',
+  equipo: ejercicio.equipo || '',
+  descripcion: ejercicio.descripcion || '',
+  series: ejercicio.series || '3',
+  repeticiones: ejercicio.repeticiones || '10',
+  descanso: ejercicio.descanso || '60 s',
+  videoTutorial: ejercicio.video || ejercicio.videoTutorial || '',
+  videoLocal,
+  soloLocal: false,
+});
 const valorParametro = (valor) => (Array.isArray(valor) ? valor[0] : valor);
 
 // Normaliza tildes y mayúsculas para que las búsquedas sean más flexibles.
@@ -76,7 +90,7 @@ const rutinaParaServidor = (rutina) => {
     titulo: rutina.titulo || rutina.nombre || rutina.enfoqueRutina || 'Rutina',
     nivel: rutina.nivel || '',
     frecuencia: rutina.frecuencia || '',
-    ejercicios: ejercicios.map(({ videoLocal, ...ejercicio }) => ({
+    ejercicios: ejercicios.map(({ videoLocal, soloLocal, ...ejercicio }) => ({
       ...ejercicio,
       nombre: ejercicio.nombre || ejercicio.nombreEjercicio || 'Ejercicio',
       grupo: ejercicio.grupo || ejercicio.equipo || '',
@@ -92,8 +106,8 @@ export default function RutinasCoach() {
   const clienteId = valorParametro(params.clienteId) || '';
   const claveCliente = clienteId ? String(clienteId) : nombre ? `nombre:${normalizar(nombre)}` : '';
 
-  const [rutinas, setRutinas] = useState(RUTINAS_INICIALES);
-  const [ejercicios, setEjercicios] = useState(EJERCICIOS_INICIALES);
+  const [rutinas, setRutinas] = useState([]);
+  const [ejercicios, setEjercicios] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [busqueda, setBusqueda] = useState('');
   const [nivelFiltro, setNivelFiltro] = useState(TODOS);
@@ -140,33 +154,51 @@ export default function RutinasCoach() {
     const cargarDatos = async () => {
       setCargando(true);
       try {
-        // Cambia las rutinas de ejemplo por las reales del Split App principiante (una sola vez).
-        await actualizarBibliotecaReal();
-        const [rutinasGuardadas, ejerciciosGuardados, asignacionesGuardadas, copiasGuardadas] = await Promise.all([
+        const [rutinasGuardadas, ejerciciosGuardados, asignacionesGuardadas, copiasGuardadas, respuestaEjerciciosGlobales] = await Promise.all([
           AsyncStorage.getItem(CLAVE_RUTINAS),
           AsyncStorage.getItem(CLAVE_EJERCICIOS),
           AsyncStorage.getItem(CLAVE_ASIGNACIONES),
           AsyncStorage.getItem(CLAVE_RUTINAS_POR_CLIENTE),
+          api('/ejercicios/').catch(() => null),
         ]);
         if (!activo) return;
 
-        const listaRutinas = rutinasGuardadas ? JSON.parse(rutinasGuardadas) : RUTINAS_INICIALES;
-        const listaEjercicios = ejerciciosGuardados ? JSON.parse(ejerciciosGuardados) : EJERCICIOS_INICIALES;
+        const listaRutinas = rutinasGuardadas ? JSON.parse(rutinasGuardadas) : [];
+        const ejerciciosCache = ejerciciosGuardados ? JSON.parse(ejerciciosGuardados) : [];
+        const datosEjerciciosGlobales = Array.isArray(respuestaEjerciciosGlobales)
+          ? respuestaEjerciciosGlobales
+          : respuestaEjerciciosGlobales?.ejercicios;
+        let listaEjercicios;
+        if (Array.isArray(datosEjerciciosGlobales)) {
+          const { ejerciciosMongo, localesPendientes } = await migrarEjerciciosLocalesAMongo(
+            ejerciciosCache,
+            datosEjerciciosGlobales,
+          );
+          listaEjercicios = [
+            ...ejerciciosMongo.map((item) => ejercicioDesdeApi(
+              item,
+              ejerciciosCache.find((local) => String(local.id || local.idEjercicio) === String(item.id || item.idEjercicio))?.videoLocal || null,
+            )),
+            ...localesPendientes.map((item) => ({ ...item, soloLocal: true })),
+          ];
+        } else {
+          listaEjercicios = ejerciciosCache.map((item) => ({ ...item, soloLocal: true }));
+        }
         const asignaciones = asignacionesGuardadas ? JSON.parse(asignacionesGuardadas) : {};
         const asignacionesValidas = asignaciones && typeof asignaciones === 'object' ? asignaciones : {};
         const rutinasYaAsignadas = claveCliente && Array.isArray(asignacionesValidas[claveCliente])
           ? asignacionesValidas[claveCliente]
           : [];
-        setRutinas(Array.isArray(listaRutinas) ? listaRutinas : RUTINAS_INICIALES);
-        setEjercicios(Array.isArray(listaEjercicios) ? listaEjercicios : EJERCICIOS_INICIALES);
+        setRutinas(Array.isArray(listaRutinas) ? listaRutinas : []);
+        setEjercicios(Array.isArray(listaEjercicios) ? listaEjercicios : []);
         setSeleccionadas(claveCliente ? rutinasYaAsignadas : []);
         const todasLasCopias = copiasGuardadas ? JSON.parse(copiasGuardadas) : {};
         setCopiasCliente(claveCliente && todasLasCopias?.[claveCliente] ? todasLasCopias[claveCliente] : {});
         setModoSeleccion(Boolean(claveCliente));
       } catch (error) {
         if (activo) {
-          setRutinas(RUTINAS_INICIALES);
-          setEjercicios(EJERCICIOS_INICIALES);
+          setRutinas([]);
+          setEjercicios([]);
         }
       } finally {
         if (activo) setCargando(false);
@@ -238,6 +270,7 @@ export default function RutinasCoach() {
   const rutinasVisibles = useMemo(() => {
     const consulta = normalizar(busqueda);
     return rutinasBase.filter((rutina) => {
+      if (IDS_RUTINAS_PREDETERMINADAS.has(String(rutina.id))) return false;
       const nivelCoincide = nivelFiltro === TODOS || rutina.nivel === nivelFiltro;
       const textoRutina = [
         rutina.id,

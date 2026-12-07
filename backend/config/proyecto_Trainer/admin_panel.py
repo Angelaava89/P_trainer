@@ -25,6 +25,7 @@ from django.utils import timezone as dj_timezone
 
 import re
 from bson import Decimal128
+from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
@@ -345,6 +346,29 @@ def _plan_a_documento(datos):
         doc["precio"] = Decimal128(str(doc["precio"]))
     return doc
 
+
+def _plan_para_api(doc):
+    """Adapta un documento de "planes" a lo que espera PlanesSerializer.
+
+    Algunos planes se cargaron a mano en Atlas con el detalle en "detalles" (plural)
+    y el precio como texto. Sin esto el serializer falla con KeyError, la lista
+    responde 500 y la app muestra los planes de respaldo (con id "inicial"/"avanzado"),
+    que luego el servidor rechaza al editar con "ID de plan inválido".
+    """
+    precio = doc.get("precio")
+    if hasattr(precio, "to_decimal"):
+        precio = precio.to_decimal()
+    try:
+        precio = Decimal(str(precio).strip())
+    except Exception:
+        precio = Decimal("0")
+    return {
+        "id": str(doc.get("_id", doc.get("id", ""))),
+        "nombre": doc.get("nombre") or "",
+        "precio": precio,
+        "detalle": doc.get("detalle") or doc.get("detalles") or "",
+    }
+
 @api_view(['GET', 'POST']) #LISTADO Y CREACIÓN DE PLANES
 @authentication_classes([TokenAuthentication])
 @permission_classes([SoloAdmin])
@@ -355,11 +379,7 @@ def listar_planes_admin(request):
     if request.method == 'GET':
         try:
             # Obtener todos los planes de MongoDB
-            planes = list(db["planes"].find())
-
-            # Convertir ObjectId a string
-            for plan in planes:
-                plan['id'] = str(plan.pop('_id'))
+            planes = [_plan_para_api(plan) for plan in db["planes"].find()]
 
             serializer = PlanesSerializer(planes, many=True)
 
@@ -456,10 +476,13 @@ def plan_admin_detalle(request, plan_id):
             return Response({"nombre": ["Ya existe un plan con ese nombre."]},
                             status=status.HTTP_409_CONFLICT)
 
-    db["planes"].update_one({"_id": object_id}, {"$set": _plan_a_documento(datos)})
+    cambios = {"$set": _plan_a_documento(datos)}
+    if "detalle" in datos:
+        # Deja un solo campo de detalle aunque el plan se haya creado con "detalles".
+        cambios["$unset"] = {"detalles": ""}
+    db["planes"].update_one({"_id": object_id}, cambios)
 
-    actualizado = db["planes"].find_one({"_id": object_id})
-    actualizado["id"] = str(actualizado.pop("_id"))
+    actualizado = _plan_para_api(db["planes"].find_one({"_id": object_id}))
 
     return Response({
         "mensaje": "Plan actualizado correctamente",
@@ -668,11 +691,13 @@ def ejercicios_admin(request):
     if not nombre or not equipo:
         return Response({"error": "Completa el nombre y el equipo del ejercicio."}, status=status.HTTP_400_BAD_REQUEST)
 
-    # La colección existente identifica ejercicios con idEjercicio; se crea esa clave junto con sus campos actuales.
+    # El catálogo Admin y la biblioteca del entrenador comparten esta colección de ejercicios.
     documento = {
         "idEjercicio": str(ObjectId()),
         "nombre": nombre,
+        "grupo": str(request.data.get("grupo") or "").strip(),
         "equipo": equipo,
+        "descripcion": str(request.data.get("descripcion") or "").strip(),
         "videoTutorial": video,
     }
     resultado = coleccion.insert_one(documento)

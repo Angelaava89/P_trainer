@@ -95,6 +95,32 @@ def _nivel(valor):
     return _texto(valor)
 
 
+def _tipo_intensidad(tipo, intensidad):
+    """Lleva tipo_intensidad a las opciones del modelo: "" , "A" (máxima) o "B" (media-alta / pump).
+
+    Las rutinas cargadas a mano en Atlas traen textos como "Moderada" o "Alta", que el
+    serializer rechaza ("no es una elección válida"). Se traducen a A/B y, si el texto no
+    se reconoce, se guarda dentro de "intensidad" para no perderlo.
+    Devuelve (tipo_intensidad, intensidad).
+    """
+    texto_tipo = _texto(tipo)
+    texto_intensidad = _texto(intensidad)
+    if texto_tipo.upper() in ("", "A", "B"):
+        return texto_tipo.upper(), texto_intensidad
+
+    clave = texto_tipo.casefold().replace("á", "a")
+    if any(p in clave for p in ("media", "moderad", "pump", "intermedi")):
+        codigo = "B"
+    elif any(p in clave for p in ("maxima", "alta", "maximo", "fuerte")):
+        codigo = "A"
+    else:
+        codigo = ""
+
+    if texto_tipo.casefold() not in texto_intensidad.casefold():
+        texto_intensidad = f"{texto_tipo}. {texto_intensidad}".strip(" .") if texto_intensidad else texto_tipo
+    return codigo, texto_intensidad[:150]
+
+
 def _lista_textos(valor):
     if isinstance(valor, list):
         return [_texto(v) for v in valor if _texto(v)]
@@ -196,8 +222,8 @@ def _normalizar_formato_nuevo(rutina):
             "orden": orden,
             "nombre": _texto(dia.get("nombre")) or f"Día {orden}",
             "grupo_muscular": _lista_textos(dia.get("grupo_muscular")),   # "Piernas" -> ["Piernas"]
-            "tipo_intensidad": _texto(dia.get("tipo_intensidad")),
-            "intensidad": _texto(dia.get("intensidad")),                  # 10 -> "10"
+            **dict(zip(("tipo_intensidad", "intensidad"),
+                       _tipo_intensidad(dia.get("tipo_intensidad"), dia.get("intensidad")))),  # 10 -> "10"
             "incluye_abdomen": bool(dia.get("incluye_abdomen", True)),
             "ejercicios": [
                 _normalizar_ejercicio(ej, posicion)
@@ -313,13 +339,14 @@ def rutina_desde_api(payload, db):
     dias = []
     for numero, ejercicios in sorted(grupos.items()):
         m = meta.get(numero, {})
+        tipo_int, texto_int = _tipo_intensidad(m.get("tipo_intensidad"), m.get("intensidad"))
         dias.append({
             "id_dia": _texto(m.get("id_dia")) or f"dia{numero}",
             "orden": numero,
             "nombre": _texto(m.get("nombre")) or f"Día {numero}",
             "grupo_muscular": m.get("grupo_muscular") or [],
-            "tipo_intensidad": _texto(m.get("tipo_intensidad")),
-            "intensidad": _texto(m.get("intensidad")),
+            "tipo_intensidad": tipo_int,
+            "intensidad": texto_int,
             "incluye_abdomen": m.get("incluye_abdomen", True),
             "ejercicios": ejercicios,
         })
@@ -347,16 +374,17 @@ def rutina_desde_api(payload, db):
     }
 
 def ejercicio_a_api(ejercicio):
-    """Entrega los nombres de API que ya consume la app usando los campos guardados."""
+    """Entrega los campos del ejercicio global con los nombres que consume la app."""
     if not ejercicio:
         return None
     return {
         "id": _texto(ejercicio.get("idEjercicio")) or str(ejercicio.get("_id", "")),
         "nombreEjercicio": _texto(ejercicio.get("nombre")),
+        "grupo": _texto(ejercicio.get("grupo")),
         "equipo": _texto(ejercicio.get("equipo")),
+        "descripcion": _texto(ejercicio.get("descripcion")),
         "video": _texto(ejercicio.get("videoTutorial")),
     }
-
 def buscar_ejercicio_global(db, identificador):
     """Busca el ejercicio global por el ID público existente o por su _id de Mongo."""
     identificador = _texto(identificador)
@@ -399,4 +427,4 @@ def _numero_dia(valor):
     return int(coincidencia.group()) if coincidencia else 1
 
 def _texto(valor):
-    return str(valor or "").strip()
+    return str(valor or "").strip()
