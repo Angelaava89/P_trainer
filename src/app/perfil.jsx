@@ -226,7 +226,6 @@ export default function PerfilCliente() {
           method: 'PATCH',
           body: {
             altura: altura ?? datosFisicos.altura,
-            pesoActual: datosFisicos.pesoActual,
             objetivo: formulario.objetivo,
             experiencia: formulario.experiencia,
             lesion: lesionesFinales,
