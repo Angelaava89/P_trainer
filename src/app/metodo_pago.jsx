@@ -5,10 +5,10 @@ import { ActivityIndicator, Alert, ScrollView, Text, TouchableOpacity, View } fr
 import { SafeAreaView } from 'react-native-safe-area-context';
 import FondoThomas from '../components/FondoThomas';
 import LogoMarca from '../components/LogoMarca';
-import { formatearPrecio, plans } from '../constants/index';
+import { formatearPrecio } from '../constants/index';
 import { colors } from '../constants/theme';
 import '../global.css';
-import { guardarPlanContratado } from '../lib/planesCliente';
+import { guardarPlanContratado, useCatalogoPlanes } from '../lib/planesCliente';
 import { guardarRutinaComprada, leerCatalogoRutinas, PRECIO_RUTINA } from '../lib/rutinas';
 
 
@@ -51,7 +51,10 @@ export default function Pago() {
   }, [rutinaId]);
 
   const esCompraRutina = Boolean(rutinaId);
-  const plan = plans.find((p) => p.id === id) ?? plans[0];
+  // El plan (nombre, precio y beneficios) se lee de Mongo, igual que en la pantalla Planes.
+  const { planes: catalogoPlanes, cargando: cargandoPlanes } = useCatalogoPlanes();
+  const planEncontrado = catalogoPlanes.find((p) => p.id === id);
+  const plan = planEncontrado ?? { id: '', title: '', precio: 0, checklist: [], color: colors.azulClaro };
   // Foto de fondo según el plan que se muestra: básico -> foto 5, avanzado -> foto 4.
   // Al comprar una rutina (u otro plan) la pantalla queda sin foto.
   const fondoPlan = esCompraRutina
@@ -77,7 +80,7 @@ export default function Pago() {
 
     if (
       !esCompraRutina &&
-      !plans.some((item) => item.id === id)
+      !planEncontrado
     ) {
       Alert.alert(
         'Plan no válido',
@@ -177,6 +180,16 @@ export default function Pago() {
         <View className="px-5">
           {esCompraRutina && cargandoRutina ? (
             <ActivityIndicator color={colors.azulClaro} style={{ marginTop: 36 }} />
+          ) : !esCompraRutina && cargandoPlanes && !planEncontrado ? (
+            <View className="py-10 items-center">
+              <ActivityIndicator color={colors.azulClaro} />
+            </View>
+          ) : !esCompraRutina && !planEncontrado ? (
+            <View className="bg-grafito rounded-2xl p-5 items-center">
+              <Ionicons name="alert-circle-outline" size={32} color={colors.gris} />
+              <Text className="text-blanco font-bold mt-3">Plan no disponible</Text>
+              <Text className="text-blanco/55 text-sm text-center mt-2">Vuelve a Planes y elige un plan disponible, o intenta nuevamente más tarde.</Text>
+            </View>
           ) : esCompraRutina && !rutina ? (
             <View className="bg-grafito rounded-2xl p-5 items-center">
               <Ionicons name="alert-circle-outline" size={32} color={colors.gris} />
