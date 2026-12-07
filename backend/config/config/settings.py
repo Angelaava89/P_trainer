@@ -185,3 +185,16 @@ CORS_ALLOW_ALL_ORIGINS = DEBUG
 # Compras de planes y rutinas sin pasarela de pago (solo para pruebas).
 # Por defecto igual a DEBUG; en producción queda en False hasta integrar pagos reales.
 COMPRAS_SIMULADAS = os.environ.get('COMPRAS_SIMULADAS', str(DEBUG)) == 'True'
+
+# Recuperación de contraseña: el correo se envía con Resend.
+# El backend lee estas variables desde el entorno del servidor de despliegue.
+# No guardar claves de correo en el repositorio ni en la aplicación móvil.
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL", "")
+PASSWORD_RESET_URL = os.environ.get(
+    "PASSWORD_RESET_URL", "ptrainer://restablecer-contrasena"
+)
+# En desarrollo, sin RESEND_API_KEY, el correo se muestra en la terminal de runserver
+# en lugar de intentar enviarlo por un servidor SMTP que no existe en el PC.
+if DEBUG:
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'

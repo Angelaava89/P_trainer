@@ -76,7 +76,7 @@ export default function Login() {
             <Ionicons name="lock-closed-outline" size={18} color={colors.blanco} />
             <TextInput value={password} onChangeText={setPassword} placeholder="Contraseña" placeholderTextColor="#FFFFFF66" secureTextEntry className="text-blanco text-sm ml-3 flex-1" />
           </View>
-          <TouchableOpacity onPress={() => Alert.alert('Recuperar contraseña', 'La recuperación de contraseña no está conectada en este prototipo.')} className="items-end mt-3">
+          <TouchableOpacity onPress={() => router.push('/recuperar-contrasena')} className="items-end mt-3">
             <Text className="text-azulClaro text-xs">¿Olvidaste tu contraseña?</Text>
           </TouchableOpacity>
 
