@@ -21,7 +21,7 @@ import LogoMarca from '../components/LogoMarca';
 import { colors } from '../constants/theme';
 import '../global.css';
 
-// Los registros nuevos del entrenador y los datos recientes se conservan en este dispositivo.
+// Los pesos nuevos se guardan en Mongo; las claves locales se conservan como respaldo para registros antiguos y grasa corporal.
 const CLAVE_DATOS_EDITADOS = 'ptrainer_datos_clientes_coach';
 const CLAVE_HISTORIAL_PESO = 'ptrainer_historial_peso_clientes_coach';
 const CLAVE_HISTORIAL_GRASA = 'ptrainer_historial_grasa_clientes_coach';
@@ -98,7 +98,9 @@ export default function MetricasCoach() {
       const lista = Array.isArray(alumnos) ? alumnos : [];
       const cliente = lista.find((alumno) => String(alumno.id || alumno._id) === String(clienteId));
       const local = datosEditados[String(clienteId)] || {};
-      const medidasServidor = Array.isArray(cliente?.medidas) ? cliente.medidas : [];
+      const metricasServidor = Array.isArray(cliente?.metricas) ? cliente.metricas : [];
+      const medidasServidor = metricasServidor.flatMap((metrica) => Array.isArray(metrica?.medidas) ? metrica.medidas : []);
+      const pesosServidor = metricasServidor.flatMap((metrica) => Array.isArray(metrica?.pesos) ? metrica.pesos : []);
       const medidasConPeso = medidasServidor
         .map((medida, indice) => ({
           id: `bd-${indice}-${medida.fecha || ''}`,
@@ -106,14 +108,28 @@ export default function MetricasCoach() {
           fecha: medida.fecha || 'Sin fecha',
         }))
         .filter((medida) => Number.isFinite(medida.kg) && medida.kg > 0);
+      const pesosConFecha = pesosServidor
+        .map((registro, indice) => ({
+          id: 'bd-peso-' + indice + '-' + (registro.fecha || ''),
+          kg: Number(registro.peso),
+          fecha: registro.fecha || 'Sin fecha',
+        }))
+        .filter((registro) => Number.isFinite(registro.kg) && registro.kg > 0);
       const registrosLocales = Array.isArray(pesosLocales[String(clienteId)])
         ? pesosLocales[String(clienteId)]
         : [];
-      const registrosPeso = [...medidasConPeso, ...registrosLocales]
+      const clavesPeso = new Set();
+      const registrosPeso = [...medidasConPeso, ...pesosConFecha, ...registrosLocales]
+        .filter((registro) => {
+          const clave = fechaATimestamp(registro.fecha) + '|' + Number(registro.kg);
+          if (clavesPeso.has(clave)) return false;
+          clavesPeso.add(clave);
+          return true;
+        })
         .sort((a, b) => fechaATimestamp(a.fecha) - fechaATimestamp(b.fecha));
       const pesoServidor = Number(cliente?.datos?.pesoActual);
       const pesoGuardadoLocal = Number(local.peso);
-      const peso = pesoGuardadoLocal > 0 ? pesoGuardadoLocal : pesoServidor > 0 ? pesoServidor : null;
+      const peso = pesoServidor > 0 ? pesoServidor : pesoGuardadoLocal > 0 ? pesoGuardadoLocal : null;
 
       // El peso actual también sirve como punto inicial si el cliente todavía no tiene medidas fechadas.
       if (!registrosPeso.length && peso) {
@@ -161,7 +177,7 @@ export default function MetricasCoach() {
     setModalVisible(true);
   };
 
-  // Guarda el valor localmente por cliente y refresca de inmediato la tarjeta, el gráfico y el historial.
+  // Guarda el peso en Mongo o conserva localmente la grasa corporal, y refresca la vista del entrenador.
   const guardarRegistro = async () => {
     if (guardando) return;
     const valor = Number(valorRegistro.replace(',', '.'));
@@ -186,13 +202,20 @@ export default function MetricasCoach() {
       const datosEditados = await leerMapa(CLAVE_DATOS_EDITADOS);
       const valoresActuales = datosEditados[claveCliente] || {};
       if (esPeso) {
-        const pesosLocales = await leerMapa(CLAVE_HISTORIAL_PESO);
-        const nuevoRegistro = { id, kg: valor, fecha };
-        const registros = [...(Array.isArray(pesosLocales[claveCliente]) ? pesosLocales[claveCliente] : []), nuevoRegistro];
-        await AsyncStorage.setItem(CLAVE_HISTORIAL_PESO, JSON.stringify({ ...pesosLocales, [claveCliente]: registros }));
-        await AsyncStorage.setItem(CLAVE_DATOS_EDITADOS, JSON.stringify({ ...datosEditados, [claveCliente]: { ...valoresActuales, peso: valor } }));
-        setHistorialPeso((actual) => [...actual.filter((registro) => registro.id !== 'peso-actual'), nuevoRegistro]);
-        setPesoActual(valor);
+        const registroServidor = await api('/metricas/peso/' + encodeURIComponent(clienteId) + '/', {
+          method: 'POST',
+          body: { peso: valor },
+        });
+        const pesoGuardado = Number(registroServidor?.peso);
+        if (!(pesoGuardado > 0)) throw new Error('El servidor no confirmó el peso registrado.');
+        const nuevoRegistro = {
+          id: 'bd-peso-' + (registroServidor.fecha || fecha) + '-' + Date.now(),
+          kg: pesoGuardado,
+          fecha: registroServidor.fecha || fecha,
+        };
+        setHistorialPeso((actual) => [...actual.filter((registro) => registro.fecha !== 'Actual'), nuevoRegistro]
+          .sort((a, b) => fechaATimestamp(a.fecha) - fechaATimestamp(b.fecha)));
+        setPesoActual(pesoGuardado);
       } else {
         const grasasLocales = await leerMapa(CLAVE_HISTORIAL_GRASA);
         const nuevoRegistro = { id, porcentaje: valor, fecha };
@@ -204,8 +227,8 @@ export default function MetricasCoach() {
       }
       setModalVisible(false);
       setValorRegistro('');
-    } catch {
-      Alert.alert('No se pudo guardar', 'Intenta nuevamente. El registro no se guardó.');
+    } catch (error) {
+      Alert.alert('No se pudo guardar', error?.message || 'Intenta nuevamente. El registro no se guardó.');
     } finally {
       setGuardando(false);
     }

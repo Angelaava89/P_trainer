@@ -1,19 +1,21 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
-// Dónde está Django. Orden de prioridad:
-// 1) EXPO_PUBLIC_API_URL en el archivo .env de la raíz (ver .env.example)
-// 2) la IP del PC donde corre Expo — así el teléfono y el emulador llegan solos
-// 3) 10.0.2.2 (el "localhost del PC" visto desde el emulador de Android)
+// La compilación usa la URL pública indicada en EXPO_PUBLIC_API_URL.
+// En desarrollo local, si falta, Expo proporciona la IP del PC o la dirección del emulador.
+
 function urlBase() {
   if (process.env.EXPO_PUBLIC_API_URL) {
     return process.env.EXPO_PUBLIC_API_URL.replace(/\/+$/, '');
   }
   const host = Constants.expoConfig?.hostUri?.split(':')[0];
-  if (host) {
-    return `http://${host}:8000`;
+  if (__DEV__ && host) {
+    return 'http://' + host + ':8000';
   }
-  return Platform.OS === 'android' ? 'http://10.0.2.2:8000' : 'http://localhost:8000';
+  if (__DEV__) {
+    return Platform.OS === 'android' ? 'http://10.0.2.2:8000' : 'http://localhost:8000';
+  }
+  return '';
 }
 
 export const API_URL = urlBase();
@@ -87,6 +89,10 @@ function mensajeDeError(datos) {
 
 // Uso: await api('/peso/')  ·  await api('/peso/', { method: 'POST', body: { kg: 77.2 } })
 export async function api(ruta, { method = 'GET', body } = {}) {
+  if (!API_URL) {
+    throw new Error('La conexión con el servidor no está configurada para esta compilación.');
+  }
+
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;

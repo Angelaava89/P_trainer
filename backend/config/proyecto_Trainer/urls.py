@@ -2,6 +2,7 @@
 from django.urls import path
 from proyecto_Trainer import views
 from . import admin_panel
+from . import recuperacion
 
 urlpatterns = [
 
@@ -9,6 +10,8 @@ urlpatterns = [
     path('salud/', views.salud, name='salud'),
     path('registro/', views.registrar_usuario, name='registro'),
     path('login/', views.login_usuario, name='login'),
+    path('recuperar-contrasena/', recuperacion.solicitar_recuperacion, name='solicitar_recuperacion'),
+    path('restablecer-contrasena/', recuperacion.confirmar_recuperacion, name='confirmar_recuperacion'),
     # PERFIL
     path('perfil/', views.perfil_usuario, name='perfil'), #el alumno puede consultar y actualizar su perfil
     # ALUMNOS

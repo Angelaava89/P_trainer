@@ -282,6 +282,11 @@ export default function AdminUsuarios() {
                   <View style={styles.userMeta}>
                     <Text style={styles.roleText}>{rolVisible(usuario.rol)}</Text>
                     <Text numberOfLines={1} style={styles.planText}>{usuario.plan || 'Sin plan'}</Text>
+                    {usuario.rol === 'cliente' && (
+                      <Text numberOfLines={2} style={[styles.planText, { fontSize: 12, opacity: 0.8 }]}>
+                        {usuario.estadoPlan === 'Vencido' ? 'Plan vencido · eliminación habilitada' : usuario.motivoNoEliminar || usuario.estadoPlan}
+                      </Text>
+                    )}
                   </View>
                   <View style={styles.actions}>
                     <TouchableOpacity
@@ -295,8 +300,10 @@ export default function AdminUsuarios() {
                     <TouchableOpacity
                       accessibilityRole="button"
                       accessibilityLabel={`Borrar a ${usuario.nombre || 'usuario'}`}
+                      disabled={!usuario.puedeEliminar}
+                      accessibilityState={{ disabled: !usuario.puedeEliminar }}
                       onPress={() => { setErrorAccion(''); setUsuarioBorrando(usuario); }}
-                      style={[styles.actionButton, { borderColor: c.dangerSoft }]}
+                      style={[styles.actionButton, { borderColor: c.dangerSoft }, !usuario.puedeEliminar && { opacity: 0.4 }]}
                     >
                       <Ionicons name="trash-outline" size={21} color={c.danger} />
                     </TouchableOpacity>

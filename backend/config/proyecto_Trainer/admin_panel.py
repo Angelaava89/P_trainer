@@ -133,6 +133,60 @@ def nombre_plan_activo(planes):
     return None
 
 
+
+def evaluar_eliminacion_cliente(usuario):
+    """Solo permite borrar un cliente cuando todos sus contratos están marcados como vencidos."""
+
+    if obtener_rol(obtener_tipo_usuario(usuario)) != "cliente":
+        return {
+            "estadoPlan": "",
+            "puedeEliminar": True,
+            "motivoNoEliminar": "",
+        }
+
+    planes = usuario.get("plan")
+    contratos = [
+        plan for plan in (planes if isinstance(planes, list) else [])
+        if isinstance(plan, dict)
+        and (plan.get("idPlan") or plan.get("id_plan") or plan.get("nombre"))
+    ]
+
+    if not contratos:
+        return {
+            "estadoPlan": "Sin plan",
+            "puedeEliminar": False,
+            "motivoNoEliminar": "El cliente no tiene un plan vencido confirmado.",
+        }
+
+    vigencias = [normalizar_texto(plan.get("vigencia")) for plan in contratos]
+    if all(vigencia == "vencido" for vigencia in vigencias):
+        return {
+            "estadoPlan": "Vencido",
+            "puedeEliminar": True,
+            "motivoNoEliminar": "",
+        }
+
+    if "activo" in vigencias:
+        return {
+            "estadoPlan": "Activo",
+            "puedeEliminar": False,
+            "motivoNoEliminar": "El plan está vigente.",
+        }
+
+    if "suspendido" in vigencias:
+        return {
+            "estadoPlan": "Suspendido",
+            "puedeEliminar": False,
+            "motivoNoEliminar": "El plan está suspendido, no vencido.",
+        }
+
+    return {
+        "estadoPlan": "Sin vencimiento confirmado",
+        "puedeEliminar": False,
+        "motivoNoEliminar": "Falta una vigencia que confirme que todos los planes están vencidos.",
+    }
+
+
 def preparar_usuario(usuario):
     """
     Prepara los datos públicos de un usuario.
@@ -148,7 +202,8 @@ def preparar_usuario(usuario):
         "creado": obtener_fecha_creacion(usuario),
         "rol": obtener_rol(obtener_tipo_usuario(usuario)),
         # Antes se tomaba el primer plan del historial aunque estuviera vencido.
-        "plan": nombre_plan_activo(usuario.get("plan", []))
+        "plan": nombre_plan_activo(usuario.get("plan", [])),
+        **evaluar_eliminacion_cliente(usuario)
     }
 
 def buscar_por_id(modelo, identificador):
@@ -512,6 +567,14 @@ def actualizar_usuario_admin(request, usuario_id):
         if es_mismo_admin:
             return Response({"error": "No puedes eliminar tu propia cuenta de administrador."},
                             status=status.HTTP_409_CONFLICT)
+
+        regla_eliminacion = evaluar_eliminacion_cliente(usuario)
+        if not regla_eliminacion["puedeEliminar"]:
+            return Response(
+                {"error": regla_eliminacion["motivoNoEliminar"]},
+                status=status.HTTP_409_CONFLICT,
+            )
+
         id_texto = str(object_id)
         db["usuarios"].delete_one({"_id": object_id})
         # Se limpian los registros que solo tienen sentido con la cuenta.

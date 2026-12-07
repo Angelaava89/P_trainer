@@ -339,16 +339,29 @@ def listar_alumnos(request):
         status=status.HTTP_200_OK
     )
 
-# CONSULTAR Y REGISTRAR PESOS DE ALUMNO (lo ingresa y consulta el profesor) EN SECCIÓN MÉTRICAS DEL PERFIL
+# CONSULTAR Y REGISTRAR PESOS DE ALUMNO EN SECCIÓN MÉTRICAS DEL PERFIL
+# Solo el profesor registra pesos (POST). El alumno solo puede consultar su propio historial (GET).
 @api_view(["GET", "POST"])
 @authentication_classes([TokenAuthentication])
-@permission_classes([SoloProfesor])
+@permission_classes([SoloProfesorOAlumno])
 def gestionar_peso(request, alumno_id):
 
     alumno = obtener_alumno(alumno_id)
 
     if alumno is None:
         return respuesta_alumno_no_encontrado()
+
+    if request.user.tipo_usuario == "Alumno":
+        if request.method != "GET":
+            return Response(
+                {"error": "Solo el entrenador puede registrar el peso."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if str(request.user.pk) != str(alumno.pk):
+            return Response(
+                {"error": "Solo puedes consultar tu propio peso."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
     metricas = obtener_metricas(alumno)
 
@@ -363,7 +376,10 @@ def gestionar_peso(request, alumno_id):
 
         peso = PesosModel(**serializer.validated_data)
 
+        # Cada registro queda en el historial; si los datos físicos existen, también actualiza el peso actual.
         metricas.pesos.append(peso)
+        if alumno.datos is not None:
+            alumno.datos.pesoActual = peso.peso
         alumno.save()
 
         return Response(

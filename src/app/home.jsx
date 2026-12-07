@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Image, ScrollView, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Image, Modal, Pressable, ScrollView, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { api } from '../api/client';
 import Boton_barra from '../components/Boton_barra';
@@ -10,7 +10,7 @@ import FondoThomas from '../components/FondoThomas';
 import { colors } from '../constants/theme';
 import '../global.css';
 import { usePlanContratado, useRutinasCompradas } from '../lib/planesCliente';
-import { abrirAppWhatsApp } from '../lib/whatsapp';
+import { MOTIVOS_CONTACTO, contactarEntrenador } from '../lib/whatsapp';
 
 // Los accesos se presentan en filas para mantener el mismo formato que el panel profesional.
 // "planes": en qué planes aparece cada acceso. Sin "planes" = aparece siempre.
@@ -35,6 +35,7 @@ export default function Home() {
   const [nombreUsuario, setNombreUsuario] = useState('');
   const [notificacionesPendientes, setNotificacionesPendientes] = useState(0);
   const [rutinasNuevas, setRutinasNuevas] = useState([]); // rutinas asignadas que aún no abre
+  const [menuContacto, setMenuContacto] = useState(false); // ventana para elegir el motivo del WhatsApp
 
   useFocusEffect(useCallback(() => {
     let activo = true;
@@ -58,10 +59,14 @@ export default function Home() {
     return () => { activo = false; };
   }, []));
 
-  const WhatsApp = async () => {
+  // Abre la ventana con los motivos; el chat se abre recién cuando el cliente elige uno.
+  const WhatsApp = () => setMenuContacto(true);
+
+  const elegirMotivo = async (clave) => {
+    setMenuContacto(false);
     // El aviso conserva la comunicación dentro de la app sin depender de un teléfono guardado.
     api('/avisos/whatsapp/', { method: 'POST' }).catch(() => {});
-    await abrirAppWhatsApp();
+    await contactarEntrenador(clave);
   };
 
   useEffect(() => {
@@ -200,6 +205,43 @@ export default function Home() {
           ))}
         </View>
       </ScrollView>
+
+      {/* Ventana propia para elegir el motivo del mensaje; se cierra con Cancelar, tocando fuera o con el botón atrás. */}
+      <Modal visible={menuContacto} transparent animationType="fade" onRequestClose={() => setMenuContacto(false)}>
+        <Pressable
+          onPress={() => setMenuContacto(false)}
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', paddingHorizontal: 24 }}
+        >
+          <Pressable onPress={() => {}} className="bg-grafito rounded-2xl p-5" style={{ width: '100%', maxWidth: 420, alignSelf: 'center' }}>
+            <Text className="text-blanco text-lg font-bold">Contactar al personal trainer</Text>
+            <Text className="text-blanco/60 text-sm mt-1 mb-4">Selecciona el motivo de tu mensaje:</Text>
+            {MOTIVOS_CONTACTO.map((motivo) => (
+              <TouchableOpacity
+                key={motivo.clave}
+                accessibilityRole="button"
+                accessibilityLabel={motivo.titulo}
+                activeOpacity={0.82}
+                onPress={() => elegirMotivo(motivo.clave)}
+                className="flex-row items-center bg-carbon rounded-xl px-4 mb-2"
+                style={{ minHeight: 50 }}
+              >
+                <Ionicons name="logo-whatsapp" size={20} color={colors.verde} />
+                <Text className="text-blanco text-sm ml-3 flex-1">{motivo.titulo}</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Cancelar"
+              activeOpacity={0.82}
+              onPress={() => setMenuContacto(false)}
+              className="items-center justify-center rounded-xl mt-2"
+              style={{ minHeight: 48, borderWidth: 1, borderColor: colors.azulClaro }}
+            >
+              <Text className="text-azulClaro text-sm font-bold">Cancelar</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <Boton_barra active="inicio" />
     </SafeAreaView>

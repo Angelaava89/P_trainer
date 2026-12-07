@@ -2,10 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api } from '../api/client';
 import { useAuth } from './AuthContext';
 
-// Todo se guarda en Mongo usando el modelo que ya existe, sin campos nuevos:
-//   datos.pesoActual  -> el peso de hoy (kg)                       PATCH /api/datos/
-//   medidas[]         -> { fecha, peso, pecho, cintura, brazo, pierna }  POST /api/medidas/
-// El historial de peso del gráfico se arma con medidas[].peso + datos.pesoActual.
+// El peso actual y su historial usan los campos existentes del perfil del alumno:
+//   datos.pesoActual -> valor actual (lo actualiza el entrenador con POST /api/metricas/peso/<alumno_id>/)
+//   metricas.pesos[] -> registros { fecha, peso } que ingresa el entrenador; aquí solo se leen (GET)
+//   metricas.medidas[] -> medidas corporales que también pueden incluir el peso de ese día
 const MetricasContext = createContext(null);
 const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic'];
 
@@ -33,21 +33,34 @@ export function MetricasProvider({ children }) {
   const usuarioId = usuario?.id ?? null;
 
   const [medidasHistorial, setMedidasHistorial] = useState([]);
+  const [pesosRegistrados, setPesosRegistrados] = useState([]);
   const [pesoActual, setPesoActual] = useState(null);
   const [perfil, setPerfil] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState('');
   const usuarioAnterior = useRef(usuarioId);
 
-  // Lee desde Mongo las medidas (con su peso) y el peso actual.
+  // Lee desde Mongo las medidas corporales, el historial de peso y el peso actual.
   const recargar = useCallback(async () => {
     if (!usuarioId) return;
-    const [medidas, datos] = await Promise.all([
+    const [medidas, datos, pesos] = await Promise.all([
       api('/medidas/').catch(() => null),
       api('/datos/').catch(() => null),
+      api(`/metricas/peso/${encodeURIComponent(usuarioId)}/`).catch(() => null),
     ]);
     if (Array.isArray(medidas)) setMedidasHistorial(medidas.map(conEtiqueta));
-    if (Number(datos?.pesoActual) > 0) setPesoActual(Number(datos.pesoActual));
+    if (Array.isArray(pesos)) setPesosRegistrados(pesos.map(conEtiqueta));
+
+    const pesoDelPerfil = Number(datos?.pesoActual);
+    const pesoMasReciente = Array.isArray(pesos) && pesos.length
+      ? Number(pesos[pesos.length - 1]?.peso)
+      : 0;
+    const ultimaMedida = Array.isArray(medidas) && medidas.length
+      ? Number(medidas[medidas.length - 1]?.peso)
+      : 0;
+    if (pesoDelPerfil > 0) setPesoActual(pesoDelPerfil);
+    else if (pesoMasReciente > 0) setPesoActual(pesoMasReciente);
+    else if (ultimaMedida > 0) setPesoActual(ultimaMedida);
   }, [usuarioId]);
 
   useEffect(() => {
@@ -56,6 +69,7 @@ export function MetricasProvider({ children }) {
 
     if (anterior !== null && anterior !== usuarioId) {
       setMedidasHistorial([]);
+      setPesosRegistrados([]);
       setPesoActual(null);
       setPerfil(null);
     }
@@ -70,10 +84,19 @@ export function MetricasProvider({ children }) {
       .finally(() => setCargando(false));
   }, [usuarioId]);
 
-  // Historial de peso para el gráfico: un punto por cada medida guardada (su peso y su fecha)
-  // y, al final, el peso actual si es distinto del de la última medida.
+  // Combina el historial de pesos con el peso guardado junto a las medidas, sin repetir el mismo dato del mismo día.
   const pesoHistorial = useMemo(() => {
-    const puntos = medidasHistorial
+    const puntosPesos = pesosRegistrados
+      .map((registro, indice) => ({
+        _id: `peso-${indice}`,
+        origen: 'peso',
+        kg: Number(registro.peso),
+        fecha: registro.fecha,
+        fechaISO: registro.fechaISO,
+      }))
+      .filter((punto) => punto.kg > 0);
+    const clavesPesos = new Set(puntosPesos.map((punto) => `${String(punto.fechaISO || punto.fecha).slice(0, 10)}|${punto.kg}`));
+    const puntosMedidas = medidasHistorial
       .map((medida, indice) => ({
         _id: `medida-${indice}`,
         origen: 'medida',
@@ -81,14 +104,20 @@ export function MetricasProvider({ children }) {
         fecha: medida.fecha,
         fechaISO: medida.fechaISO,
       }))
-      .filter((punto) => punto.kg > 0);
+      .filter((punto) => punto.kg > 0 && !clavesPesos.has(`${String(punto.fechaISO || punto.fecha).slice(0, 10)}|${punto.kg}`));
+    const ordenarPorFecha = (a, b) => {
+      const fechaA = new Date(a.fechaISO || '').getTime();
+      const fechaB = new Date(b.fechaISO || '').getTime();
+      return (Number.isNaN(fechaA) ? 0 : fechaA) - (Number.isNaN(fechaB) ? 0 : fechaB);
+    };
+    const puntos = [...puntosMedidas, ...puntosPesos].sort(ordenarPorFecha);
 
     const ultimo = puntos[puntos.length - 1];
     if (pesoActual && (!ultimo || ultimo.kg !== pesoActual)) {
       puntos.push({ _id: 'actual', origen: 'actual', kg: pesoActual, fecha: 'Actual', fechaISO: new Date().toISOString() });
     }
     return puntos;
-  }, [medidasHistorial, pesoActual]);
+  }, [medidasHistorial, pesosRegistrados, pesoActual]);
 
   // Guarda el peso de hoy en datos.pesoActual. Lanza el error si Django lo rechaza
   // (por ejemplo, 400 si la persona todavía no completa "Tus métricas").
